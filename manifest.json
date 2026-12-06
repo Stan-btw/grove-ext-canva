@@ -1,0 +1,80 @@
+{
+  "schema_version": 2,
+  "id": "canva",
+  "name": "Canva",
+  "description": "Visual sandbox: infinite Obsidian-style canvas to drop images, create notes and web pages, visualize Grove agents as nodes, and build visual workflows",
+  "version": "1.0.0",
+  "sdk_version": "^1.0.0",
+  "author": {
+    "name": "Stan",
+    "url": "https://github.com/Stan-btw"
+  },
+  "repository": "https://github.com/Stan-btw/grove-ext-canva",
+  "category": "creative",
+  "icon": {
+    "lucide": "LayoutGrid",
+    "sfSymbol": "square.grid.2x2",
+    "emoji": "✺"
+  },
+  "runtime": "host-esm",
+  "entry": "dist/entry.js",
+  "keywords": [
+    "canva",
+    "canvas",
+    "moodboard",
+    "visual",
+    "images",
+    "notes",
+    "design"
+  ],
+  "capabilities": [
+    "spawn_windows",
+    "dashboard_tab",
+    "register_agent_tools",
+    "read_files",
+    "write_files",
+    "storage"
+  ],
+  "dashboard": {
+    "section": "creative",
+    "label": "Canva",
+    "order": 15,
+    "embedded": true,
+    "popoutWindowId": "canva"
+  },
+  "launcher": {
+    "commands": [
+      {
+        "id": "open-canva",
+        "title": "Canva",
+        "subtitle": "Visual reference library, infinite canvas & moodboards",
+        "keywords": [
+          "canva",
+          "canvas",
+          "moodboard",
+          "visual",
+          "images"
+        ],
+        "icon": {
+          "emoji": "✺"
+        },
+        "action": {
+          "type": "open_window",
+          "windowId": "canva"
+        }
+      }
+    ]
+  },
+  "windows": [
+    {
+      "id": "canva",
+      "label": "Canva",
+      "width": 1240,
+      "height": 820,
+      "singleInstance": true
+    }
+  ],
+  "backend": {
+    "type": "none"
+  }
+}
