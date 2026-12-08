@@ -107,6 +107,7 @@ interface CanvaBoardCanvasProps {
   onSelectItem: (id: string | null) => void;
   onOpenLightbox: (id: string) => void;
   onToggleFavorite: (id: string) => void;
+  onContextMenuItem?: (item: CanvaItem, e: React.MouseEvent) => void;
   onUpdateBoard: (boardId: string, updater: (b: CanvaBoard) => CanvaBoard, recordUndo?: boolean) => void;
   onAddItemToBoard: (boardId: string, itemId: string, pos?: { x: number; y: number }) => void;
 }
@@ -119,6 +120,7 @@ export function CanvaBoardCanvas({
   onSelectItem,
   onOpenLightbox,
   onToggleFavorite,
+  onContextMenuItem,
   onUpdateBoard,
   onAddItemToBoard,
 }: CanvaBoardCanvasProps) {
@@ -331,6 +333,7 @@ export function CanvaBoardCanvas({
                   onSelect={(id) => onSelectItem(id)}
                   onOpenLightbox={onOpenLightbox}
                   onToggleFavorite={onToggleFavorite}
+                  onContextMenuItem={onContextMenuItem}
                 />
               ) : (
                 <div

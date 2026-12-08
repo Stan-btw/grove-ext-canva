@@ -56,7 +56,14 @@ export function normalizeCanvaLibraryState(raw: unknown): CanvaLibraryState | nu
     boards: candidate.boards,
     viewMode: candidate.viewMode ?? 'justified',
     sortBy: candidate.sortBy ?? 'newest',
+    sortDir: candidate.sortDir,
     density: typeof candidate.density === 'number' ? candidate.density : 46,
+    gap: typeof candidate.gap === 'number' ? candidate.gap : undefined,
+    itemInfo: candidate.itemInfo,
+    includeSubfolders:
+      typeof candidate.includeSubfolders === 'boolean' ? candidate.includeSubfolders : undefined,
+    subfolderDisplay: candidate.subfolderDisplay,
+    watchedFolders: Array.isArray(candidate.watchedFolders) ? candidate.watchedFolders : undefined,
     aiPaused: typeof candidate.aiPaused === 'boolean' ? candidate.aiPaused : true,
   };
 }

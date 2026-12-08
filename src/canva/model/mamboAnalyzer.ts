@@ -13,8 +13,9 @@ import type { GroveAgent } from "../../types";
 import { analyzeCanvaItem } from './aiAnalyzer';
 import type { CanvaAiSuggestion, CanvaFolder, CanvaItem } from './types';
 
+export const CANVA_AGENT_ID = 'canva-agent';
 export const MAMBO_AGENT_ID = 'lfm3-omni';
-export const MAMBO_AGENT_NAME = 'Mambo';
+export const MAMBO_AGENT_NAME = 'Canva';
 
 export interface MamboAnalysisOutcome {
   suggestion: CanvaAiSuggestion;
@@ -24,15 +25,21 @@ export interface MamboAnalysisOutcome {
 
 export function isMamboAgent(agent: Pick<GroveAgent, 'id' | 'name'> | null | undefined): boolean {
   if (!agent) return false;
-  if (agent.id === MAMBO_AGENT_ID) return true;
-  return agent.name?.trim().toLowerCase() === 'mambo';
+  if (agent.id === CANVA_AGENT_ID || agent.id === MAMBO_AGENT_ID) return true;
+  const name = agent.name?.trim().toLowerCase();
+  return name === 'canva' || name === 'mambo';
 }
 
 export async function findMamboAgent(): Promise<GroveAgent | null> {
   if (typeof window === 'undefined' || !window.grove?.agents?.list) return null;
   try {
     const agents = await window.grove.agents.list();
-    return agents.find((a) => isMamboAgent(a)) ?? null;
+    return (
+      agents.find((a) => a.id === CANVA_AGENT_ID && Boolean(a.mmproj)) ??
+      agents.find((a) => a.id === MAMBO_AGENT_ID) ??
+      agents.find((a) => isMamboAgent(a)) ??
+      null
+    );
   } catch {
     return null;
   }
@@ -58,95 +65,76 @@ function extractJsonObject(cleaned: string): Record<string, unknown> | null {
   }
 }
 
-function matchFolderByName(
-  candidate: string | undefined,
-  item: CanvaItem,
-  folders: CanvaFolder[]
-): string | undefined {
-  if (item.folderIds.length > 0 || !candidate?.trim()) return undefined;
-  const needle = candidate.trim().toLowerCase();
-  return folders.find(
-    (f) => f.name.toLowerCase() === needle || f.name.toLowerCase().includes(needle)
-  )?.id;
-}
+const REFUSAL_PATTERN =
+  /\b(i cannot|i can't|i'm sorry|sorry, i|as an ai|cannot assist|cannot fulfill|against my guidelines|inappropriate|explicit content|sexual content|je ne peux pas|je suis désolé|contenu explicite|contenu inapproprié)\b/i;
 
 export function parseMamboAnalysisResponse(
   rawText: string,
-  item: CanvaItem,
-  folders: CanvaFolder[]
+  _item: CanvaItem,
+  _folders: CanvaFolder[],
+  _allowedVocab?: ReadonlySet<string>
 ): CanvaAiSuggestion | null {
   const cleaned = stripReasoning(rawText);
   if (!cleaned) return null;
 
-  const existingLower = new Set(item.tags.map((t) => t.toLowerCase()));
   const obj = extractJsonObject(cleaned);
 
   if (obj) {
-    const rawTags = Array.isArray(obj.tags) ? obj.tags : [];
-    const tags = Array.from(
-      new Set(
-        rawTags
-          .map((t) => String(t).trim().toLowerCase().replace(/^#/, '').replace(/\s+/g, '-'))
-          .filter((t) => t.length >= 2 && t.length <= 28 && !existingLower.has(t))
-      )
-    ).slice(0, 6);
-
     const description =
-      typeof obj.description === 'string' && obj.description.trim().length > 0
+      typeof obj.description === 'string' &&
+      obj.description.trim().length > 0 &&
+      !REFUSAL_PATTERN.test(obj.description)
         ? obj.description.trim().slice(0, 240)
         : undefined;
 
-    const folderId = matchFolderByName(
-      typeof obj.folder === 'string' ? obj.folder : undefined,
-      item,
-      folders
-    );
-
-    if (tags.length > 0 || description || folderId) {
+    if (description) {
       return {
-        tags,
+        tags: [],
         description,
-        folderId,
+        folderId: undefined,
         analyzedBy: MAMBO_AGENT_NAME,
         analyzedAt: Date.now(),
-        status: 'pending',
+        status: 'accepted',
       };
     }
   }
 
-  // Fallback parser if Mambo replies in concise natural French/English instead of strict JSON
-  const hashtags = Array.from(cleaned.matchAll(/#([a-zA-ZÀ-ÿ0-9_-]{2,24})/g))
-    .map((m) => m[1].toLowerCase())
-    .filter((t) => !existingLower.has(t));
+  // If Mambo refused without returning usable JSON, let the caller fall back cleanly
+  // instead of saving a refusal message as the item description.
+  if (REFUSAL_PATTERN.test(cleaned)) {
+    return null;
+  }
 
-  const fallbackHeuristic = analyzeCanvaItem(item, folders);
-  const tags = Array.from(new Set([...hashtags, ...fallbackHeuristic.tags])).slice(0, 5);
-  const description = cleaned.replace(/\s+/g, ' ').slice(0, 220);
-  const folderMatch = folders.find((f) => cleaned.toLowerCase().includes(f.name.toLowerCase()));
+  // If Mambo returned truncated/malformed JSON, never save raw JSON into description.
+  if (cleaned.trimStart().startsWith('{') || cleaned.trimStart().startsWith('[')) {
+    return null;
+  }
+
+  // Fallback parser if Mambo replies in concise natural French/English instead of strict JSON
+  const description = cleaned.replace(/\s+/g, ' ').slice(0, 240);
 
   return {
-    tags,
+    tags: [],
     description,
-    folderId: item.folderIds.length === 0 ? folderMatch?.id ?? fallbackHeuristic.folderId : undefined,
+    folderId: undefined,
     analyzedBy: MAMBO_AGENT_NAME,
     analyzedAt: Date.now(),
-    status: 'pending',
+    status: 'accepted',
   };
 }
 
-function buildUserAnalysisPrompt(item: CanvaItem, folders: CanvaFolder[]): string {
-  const folderNames = folders.map((f) => f.name).join(', ') || 'none';
+function buildUserAnalysisPrompt(item: CanvaItem): string {
   return [
-    'Analyse cette référence visuelle et réponds uniquement avec un objet JSON compact (sans markdown) :',
-    '{"tags": ["3 à 5 tags courts en minuscules"], "description": "1 phrase concise décrivant le style visuel, la composition ou l\'interface", "folder": "nom du meilleur dossier parmi la liste ou chaîne vide"}',
+    'You are cataloging a private visual reference library (art, design, photography, anatomy, character, UI, memes).',
+    'Look carefully at the image first, then reply ONLY with a single compact JSON object (no markdown, no extra text):',
+    '{"description": "1 concise, factual English sentence describing what is actually visible (subject, pose, medium, style, setting)"}',
     '',
-    `Titre : ${item.title}`,
-    `Type : ${item.kind}`,
-    `Dimensions : ${item.width}x${item.height}`,
-    `Couleur dominante : ${item.dominantColor}`,
-    item.url ? `URL : ${item.url}` : null,
-    item.notes ? `Notes : ${item.notes.slice(0, 240)}` : null,
-    `Dossiers disponibles : ${folderNames}`,
+    `Title: ${item.title}`,
+    `Kind: ${item.kind}`,
+    `Dimensions: ${item.width}x${item.height}`,
+    `Dominant color: ${item.dominantColor}`,
+    item.url ? `URL: ${item.url}` : null,
+    item.notes ? `Notes: ${item.notes.slice(0, 240)}` : null,
   ]
     .filter(Boolean)
     .join('\n');
@@ -183,7 +171,8 @@ async function resolveRasterImageDataUrl(item: CanvaItem): Promise<string | null
 export async function analyzeItemWithMambo(
   item: CanvaItem,
   folders: CanvaFolder[],
-  mambo: GroveAgent | null
+  mambo: GroveAgent | null,
+  _libraryTags: string[] = []
 ): Promise<MamboAnalysisOutcome> {
   if (!mambo) {
     return {
@@ -210,7 +199,7 @@ export async function analyzeItemWithMambo(
       };
     }
 
-    const userText = buildUserAnalysisPrompt(item, folders);
+    const userText = buildUserAnalysisPrompt(item);
     const imageDataUrl = mambo.mmproj ? await resolveRasterImageDataUrl(item) : null;
 
     const messages: Array<{ role: string; content: unknown }> = [];
@@ -237,8 +226,8 @@ export async function analyzeItemWithMambo(
       body: JSON.stringify({
         messages,
         stream: false,
-        temperature: 0.2,
-        max_tokens: 240,
+        temperature: 0.25,
+        max_tokens: 400,
       }),
     });
     clearTimeout(timeout);

@@ -15,62 +15,54 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  FolderSync,
   Image,
   Inbox,
-  LayoutDashboard,
   Loader2,
-  Palette,
+  Lock,
+  LockOpen,
   PanelLeftClose,
   Pause,
   Play,
   Plus,
   RefreshCw,
-  Search,
-  Shuffle,
   SlidersHorizontal,
   Sparkles,
-  Star,
   Tag,
   Trash2,
-  X,
 } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { cn } from '@grove/ui';
 import type { CanvaAiQueueStatus } from '../hooks/useCanvaAiQueue';
 import type { CanvaSidebarCounts } from '../model/filters';
 import type {
-  CanvaBoard,
   CanvaFolder,
   CanvaNavTarget,
   CanvaSmartFolder,
   CanvaSmartSection,
+  CanvaWatchedFolder,
 } from '../model/types';
 
 interface CanvaSidebarProps {
-  libraryName: string;
   nav: CanvaNavTarget;
   onNavigate: (target: CanvaNavTarget) => void;
-  searchQuery: string;
-  onSearchChange: (q: string) => void;
-  searchInputRef: React.RefObject<HTMLInputElement>;
-  onOpenQuickSearch?: () => void;
-  colorFilterActive: boolean;
-  onToggleFilterBar: () => void;
   counts: CanvaSidebarCounts;
   folders: CanvaFolder[];
+  lockedFolderIds?: ReadonlySet<string>;
+  onLockFolder?: (folderId: string) => void;
+  watchedFolders?: CanvaWatchedFolder[];
   smartFolders: CanvaSmartFolder[];
-  boards: CanvaBoard[];
   aiStatus: CanvaAiQueueStatus;
   aiPaused: boolean;
   onToggleAiPaused: () => void;
   onCollapse: () => void;
   onOpenNewFolder: (parentId?: string | null) => void;
   onOpenNewSmartFolder: () => void;
-  onOpenNewBoard: () => void;
   onDeleteFolder: (id: string) => void;
   onDeleteSmartFolder: (id: string) => void;
-  onDeleteBoard: (id: string) => void;
-  onDropItemOnFolder: (itemId: string, folderId: string) => void;
+  onContextMenuFolder?: (folder: CanvaFolder) => void;
+  onContextMenuSmartFolder?: (smartFolder: CanvaSmartFolder) => void;
+  dragOverFolderId?: string | null;
 }
 
 export function WindowTrafficLights() {
@@ -127,47 +119,38 @@ const SMART_SECTIONS: {
   icon: React.ComponentType<{ className?: string }>;
   countKey?: keyof Pick<
     CanvaSidebarCounts,
-    'all' | 'uncategorized' | 'untagged' | 'aiPending' | 'duplicates' | 'favorites'
+    'all' | 'uncategorized' | 'recentlyUsed' | 'trash' | 'duplicates'
   >;
 }[] = [
   { id: 'all', label: 'All', icon: Image, countKey: 'all' },
-  { id: 'uncategorized', label: 'Uncategorized', icon: Inbox, countKey: 'uncategorized' },
-  { id: 'untagged', label: 'Untagged', icon: Tag, countKey: 'untagged' },
-  { id: 'recent', label: 'Recent', icon: Clock },
-  { id: 'random', label: 'Random', icon: Shuffle },
-  { id: 'ai-pending', label: 'AI Pending', icon: Sparkles, countKey: 'aiPending' },
+  { id: 'uncategorized', label: 'Unsorted', icon: Inbox, countKey: 'uncategorized' },
+  { id: 'recent', label: 'Recently Used', icon: Clock, countKey: 'recentlyUsed' },
+  { id: 'trash', label: 'Trash', icon: Trash2, countKey: 'trash' },
   { id: 'duplicates', label: 'Duplicates', icon: Copy, countKey: 'duplicates' },
-  { id: 'favorites', label: 'Starred', icon: Star, countKey: 'favorites' },
 ];
 
 export function CanvaSidebar({
-  libraryName,
   nav,
   onNavigate,
-  searchQuery,
-  onSearchChange,
-  searchInputRef,
-  onOpenQuickSearch,
-  colorFilterActive,
-  onToggleFilterBar,
   counts,
   folders,
+  lockedFolderIds,
+  onLockFolder,
+  watchedFolders = [],
   smartFolders,
-  boards,
   aiStatus,
   aiPaused,
   onToggleAiPaused,
   onCollapse,
   onOpenNewFolder,
   onOpenNewSmartFolder,
-  onOpenNewBoard,
   onDeleteFolder,
   onDeleteSmartFolder,
-  onDeleteBoard,
-  onDropItemOnFolder,
+  onContextMenuFolder,
+  onContextMenuSmartFolder,
+  dragOverFolderId = null,
 }: CanvaSidebarProps) {
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set(['folder_posters']));
-  const [dragFolderId, setDragFolderId] = useState<string | null>(null);
 
   const toggleExpand = (id: string) => {
     setExpandedFolders((prev) => {
@@ -178,67 +161,41 @@ export function CanvaSidebar({
     });
   };
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-
-  const hasMatchingFolderSubtree = (folderId: string): boolean => {
-    const folder = folders.find((f) => f.id === folderId);
-    if (!folder) return false;
-    if (folder.name.toLowerCase().includes(normalizedQuery)) return true;
-    return folders.some((f) => f.parentId === folderId && hasMatchingFolderSubtree(f.id));
-  };
-
-  const filteredBoards = normalizedQuery
-    ? boards.filter((b) => b.name.toLowerCase().includes(normalizedQuery))
-    : boards;
-
-  const filteredSmartFolders = normalizedQuery
-    ? smartFolders.filter((sf) => sf.name.toLowerCase().includes(normalizedQuery))
-    : smartFolders;
-
   const renderFolderTree = (parentId: string | null, depth = 0) => {
-    const children = folders.filter(
-      (f) => f.parentId === parentId && (!normalizedQuery || hasMatchingFolderSubtree(f.id))
-    );
+    const children = folders.filter((f) => f.parentId === parentId);
     return children.map((folder) => {
-      const subFolders = folders.filter(
-        (f) => f.parentId === folder.id && (!normalizedQuery || hasMatchingFolderSubtree(f.id))
-      );
+      const subFolders = folders.filter((f) => f.parentId === folder.id);
       const hasChildren = subFolders.length > 0;
-      const isExpanded = expandedFolders.has(folder.id) || Boolean(normalizedQuery && hasChildren);
+      const isExpanded = expandedFolders.has(folder.id);
       const isActive = nav.type === 'folder' && nav.folderId === folder.id;
-      const isDropTarget = dragFolderId === folder.id;
+      const isDropTarget = dragOverFolderId === folder.id;
       const count = counts.byFolder[folder.id] ?? 0;
+      const isCurrentlyLocked = Boolean(lockedFolderIds?.has(folder.id));
+      const isProtectedUnlocked = Boolean(folder.locked && !isCurrentlyLocked);
+      const linkedWatched = watchedFolders.find((w) => w.folderId === folder.id);
 
       return (
         <div key={folder.id}>
           <div
+            data-drop-folder-id={folder.id}
             onClick={() => onNavigate({ type: 'folder', folderId: folder.id })}
-            onDragOver={(e) => {
-              if (e.dataTransfer.types.includes('application/x-canva-item-id')) {
-                e.preventDefault();
-                setDragFolderId(folder.id);
-              }
-            }}
-            onDragLeave={() => {
-              if (dragFolderId === folder.id) setDragFolderId(null);
-            }}
-            onDrop={(e) => {
+            onContextMenu={(e) => {
+              if (!onContextMenuFolder) return;
               e.preventDefault();
-              setDragFolderId(null);
-              const itemId = e.dataTransfer.getData('application/x-canva-item-id');
-              if (itemId) onDropItemOnFolder(itemId, folder.id);
+              e.stopPropagation();
+              onContextMenuFolder(folder);
             }}
             data-active={isActive ? 'true' : undefined}
             style={{ paddingLeft: `${8 + depth * 14}px` }}
             className={cn(
-              'grove-nav-btn group flex h-7 items-center justify-between rounded-[7px] pr-2 text-[12px] cursor-pointer',
+              'grove-nav-btn group flex h-7 items-center justify-between gap-1.5 rounded-[7px] pr-2 text-[12px] cursor-pointer',
               isActive
                 ? 'text-foreground font-medium'
                 : 'text-foreground/70 hover:text-foreground',
               isDropTarget && 'ring-1 ring-foreground/50 bg-foreground/10'
             )}
           >
-            <div className="flex min-w-0 items-center gap-1.5">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {hasChildren ? (
                 <button
                   type="button"
@@ -246,7 +203,7 @@ export function CanvaSidebar({
                     e.stopPropagation();
                     toggleExpand(folder.id);
                   }}
-                  className="flex h-4 w-4 items-center justify-center rounded hover:bg-foreground/10"
+                  className="flex h-4 w-4 flex-shrink-0 items-center justify-center rounded hover:bg-foreground/10"
                 >
                   {isExpanded ? (
                     <ChevronDown className="h-3 w-3 opacity-60" />
@@ -255,17 +212,48 @@ export function CanvaSidebar({
                   )}
                 </button>
               ) : (
-                <span className="w-4" />
+                <span className="w-4 flex-shrink-0" />
               )}
-              {isActive || isExpanded ? (
+              {isCurrentlyLocked ? (
+                <Lock className="h-3.5 w-3.5 flex-shrink-0 opacity-75" />
+              ) : isActive || isExpanded ? (
                 <FolderOpen className="h-3.5 w-3.5 flex-shrink-0 opacity-75" />
               ) : (
                 <Folder className="h-3.5 w-3.5 flex-shrink-0 opacity-70" />
               )}
               <span className="truncate">{folder.name}</span>
+              {!isCurrentlyLocked && folder.tags && folder.tags.length > 0 ? (
+                <span
+                  title={`Auto-tags: ${folder.tags.map((t) => `#${t}`).join(', ')}`}
+                  className="flex flex-shrink-0 items-center text-[10px] text-muted-foreground/75"
+                >
+                  #{folder.tags.length}
+                </span>
+              ) : null}
+              {linkedWatched ? (
+                <span
+                  title={`Linked to ${linkedWatched.path}`}
+                  className="flex flex-shrink-0 items-center text-muted-foreground/75"
+                >
+                  <FolderSync className="h-3 w-3" />
+                </span>
+              ) : null}
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex flex-shrink-0 items-center gap-1">
+              {isProtectedUnlocked && onLockFolder ? (
+                <button
+                  type="button"
+                  title="Re-lock folder"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onLockFolder(folder.id);
+                  }}
+                  className="flex h-4 w-4 items-center justify-center rounded text-muted-foreground/75 hover:bg-foreground/10 hover:text-foreground"
+                >
+                  <LockOpen className="h-2.5 w-2.5" />
+                </button>
+              ) : null}
               <button
                 type="button"
                 title="New subfolder"
@@ -288,7 +276,13 @@ export function CanvaSidebar({
               >
                 <Trash2 className="h-2.5 w-2.5" />
               </button>
-              <span className="text-[11px] tabular-nums opacity-55">{count}</span>
+              {isCurrentlyLocked ? (
+                <span className="text-[10px] opacity-50" title="Locked folder">
+                  •••
+                </span>
+              ) : (
+                <span className="text-[11px] tabular-nums opacity-55">{count}</span>
+              )}
             </div>
           </div>
           {hasChildren && isExpanded ? renderFolderTree(folder.id, depth + 1) : null}
@@ -299,11 +293,14 @@ export function CanvaSidebar({
 
   const progressPct =
     aiStatus.totalCount > 0
-      ? Math.round((aiStatus.mamboCount / aiStatus.totalCount) * 100)
+      ? Math.round((aiStatus.analyzedCount / aiStatus.totalCount) * 100)
       : 100;
 
   return (
-    <aside className="flex h-full w-[232px] flex-shrink-0 flex-col bg-transparent text-foreground select-none">
+    <aside
+      style={{ width: 232, minWidth: 232, maxWidth: 232 }}
+      className="flex h-full flex-shrink-0 flex-col overflow-hidden bg-transparent text-foreground select-none"
+    >
       {/* Top macOS traffic lights + sidebar collapse */}
       <div
         data-tauri-drag-region
@@ -320,72 +317,8 @@ export function CanvaSidebar({
         </button>
       </div>
 
-      {/* Library identity */}
-      <div className="px-2.5 pb-2.5">
-        <div className="grove-glass-pill flex items-center gap-2 rounded-[10px] px-2.5 py-1.5">
-          <div className="flex h-5 w-5 items-center justify-center rounded-[6px] bg-foreground text-background text-[10px] font-bold">
-            C
-          </div>
-          <span className="truncate text-[12.5px] font-semibold tracking-tight text-foreground">
-            {libraryName}
-          </span>
-        </div>
-
-        {/* Search input (⌘F) + quick search (⌘K) + filter trigger */}
-        <div className="relative mt-2 flex items-center">
-          <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground/75" />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape' && searchQuery) {
-                e.preventDefault();
-                onSearchChange('');
-              }
-            }}
-            placeholder="Rechercher…"
-            aria-label="Rechercher dans Canva"
-            className="grove-glass-input h-7.5 w-full rounded-[8px] pl-8 pr-16 text-[12px] text-foreground placeholder:text-foreground/45 outline-none"
-          />
-          <div className="absolute right-1.5 flex items-center gap-0.5">
-            {searchQuery ? (
-              <button
-                type="button"
-                onClick={() => onSearchChange('')}
-                title="Effacer la recherche"
-                className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-foreground/55 hover:text-foreground transition-colors"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            ) : onOpenQuickSearch ? (
-              <button
-                type="button"
-                onClick={onOpenQuickSearch}
-                title="Recherche flottante (⌘K)"
-                className="cursor-pointer rounded border border-border/60 bg-foreground/[0.04] px-1 py-0.5 font-mono text-[9.5px] font-medium text-muted-foreground/80 transition-colors hover:bg-foreground/10 hover:text-foreground"
-              >
-                ⌘K
-              </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={onToggleFilterBar}
-              title="Color & tag filters"
-              className={cn(
-                'flex h-5 w-5 cursor-pointer items-center justify-center rounded text-foreground/55 hover:text-foreground transition-colors',
-                colorFilterActive && 'text-foreground bg-foreground/10'
-              )}
-            >
-              <Palette className="h-3 w-3" />
-            </button>
-          </div>
-        </div>
-      </div>
-
       {/* Scrollable navigation rail */}
-      <div className="scrollbar-hide flex-1 overflow-y-auto px-2 pb-3 space-y-4">
+      <div className="scrollbar-hide min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-3 space-y-4">
         {/* Core smart sections */}
         <div className="space-y-0.5">
           {SMART_SECTIONS.map((sec) => {
@@ -399,93 +332,52 @@ export function CanvaSidebar({
                 data-active={isActive ? 'true' : undefined}
                 onClick={() => onNavigate({ type: 'section', section: sec.id })}
                 className={cn(
-                  'grove-nav-btn flex h-7.5 w-full items-center justify-between rounded-[7px] px-2 text-[12.5px] cursor-pointer',
+                  'grove-nav-btn flex h-7.5 w-full items-center justify-between gap-2 rounded-[7px] px-2 text-[12.5px] cursor-pointer',
                   isActive
                     ? 'text-foreground font-medium'
                     : 'text-foreground/70 hover:text-foreground'
                 )}
               >
-                <span className="flex min-w-0 items-center gap-2">
+                <span className="flex min-w-0 flex-1 items-center gap-2">
                   <Icon className={cn('h-3.5 w-3.5 flex-shrink-0', isActive ? 'text-foreground' : 'opacity-65')} />
                   <span className="truncate">{sec.label}</span>
                 </span>
                 {badge !== undefined && badge > 0 ? (
-                  <span className="rounded px-1.5 py-0.5 text-[10px] tabular-nums bg-foreground/[0.06] text-foreground/55">
+                  <span className="flex-shrink-0 rounded px-1.5 py-0.5 text-[10px] tabular-nums bg-foreground/[0.06] text-foreground/55">
                     {badge}
                   </span>
                 ) : null}
               </button>
             );
           })}
-        </div>
 
-        {/* Boards */}
-        <div>
-          <div className="mb-1 flex items-center justify-between px-2 text-[10px] font-medium uppercase tracking-wider text-foreground/45">
-            <span>Boards</span>
-            <button
-              type="button"
-              onClick={onOpenNewBoard}
-              title="New board"
-              className="grove-chrome-btn flex h-4.5 w-4.5 cursor-pointer items-center justify-center rounded hover:text-foreground"
-            >
-              <Plus className="h-3 w-3" />
-            </button>
-          </div>
-          <div className="space-y-0.5">
-            <button
-              type="button"
-              data-active={nav.type === 'all-boards' ? 'true' : undefined}
-              onClick={() => onNavigate({ type: 'all-boards' })}
-              className={cn(
-                'grove-nav-btn flex h-7.5 w-full items-center justify-between rounded-[7px] px-2 text-[12.5px] cursor-pointer',
-                nav.type === 'all-boards'
-                  ? 'text-foreground font-medium'
-                  : 'text-foreground/70 hover:text-foreground'
-              )}
-            >
-              <span className="flex items-center gap-2">
-                <LayoutDashboard className="h-3.5 w-3.5 opacity-70" />
-                <span>All Boards</span>
+          {/* Tag Manager (Image 1) */}
+          <button
+            type="button"
+            data-active={nav.type === 'tag-manager' ? 'true' : undefined}
+            onClick={() => onNavigate({ type: 'tag-manager' })}
+            className={cn(
+              'grove-nav-btn flex h-7.5 w-full items-center justify-between gap-2 rounded-[7px] px-2 text-[12.5px] cursor-pointer',
+              nav.type === 'tag-manager'
+                ? 'text-foreground font-medium'
+                : 'text-foreground/70 hover:text-foreground'
+            )}
+          >
+            <span className="flex min-w-0 flex-1 items-center gap-2">
+              <Tag
+                className={cn(
+                  'h-3.5 w-3.5 flex-shrink-0',
+                  nav.type === 'tag-manager' ? 'text-foreground' : 'opacity-65'
+                )}
+              />
+              <span className="truncate">Tag Manager</span>
+            </span>
+            {counts.allTags.length > 0 ? (
+              <span className="flex-shrink-0 rounded px-1.5 py-0.5 text-[10px] tabular-nums bg-foreground/[0.06] text-foreground/55">
+                {counts.allTags.length}
               </span>
-              <span className="text-[11px] tabular-nums opacity-55">{boards.length}</span>
-            </button>
-
-            {filteredBoards.map((board) => {
-              const isActive = nav.type === 'board' && nav.boardId === board.id;
-              return (
-                <div
-                  key={board.id}
-                  data-active={isActive ? 'true' : undefined}
-                  onClick={() => onNavigate({ type: 'board', boardId: board.id })}
-                  className={cn(
-                    'grove-nav-btn group flex h-7 items-center justify-between rounded-[7px] px-2 text-[12px] cursor-pointer',
-                    isActive
-                      ? 'text-foreground font-medium'
-                      : 'text-foreground/70 hover:text-foreground'
-                  )}
-                >
-                  <span className="truncate pl-5">{board.name}</span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      title="Delete board"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteBoard(board.id);
-                      }}
-                      className="hidden h-4 w-4 items-center justify-center rounded hover:bg-foreground/10 group-hover:flex"
-                    >
-                      <Trash2 className="h-2.5 w-2.5" />
-                    </button>
-                    <span className="text-[11px] tabular-nums opacity-55">
-                      {board.placements.length}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+            ) : null}
+          </button>
         </div>
 
         {/* Smart Folders */}
@@ -502,25 +394,31 @@ export function CanvaSidebar({
             </button>
           </div>
           <div className="space-y-0.5">
-            {filteredSmartFolders.map((sf) => {
+            {smartFolders.map((sf) => {
               const isActive = nav.type === 'smart-folder' && nav.smartFolderId === sf.id;
               return (
                 <div
                   key={sf.id}
                   data-active={isActive ? 'true' : undefined}
                   onClick={() => onNavigate({ type: 'smart-folder', smartFolderId: sf.id })}
+                  onContextMenu={(e) => {
+                    if (!onContextMenuSmartFolder) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onContextMenuSmartFolder(sf);
+                  }}
                   className={cn(
-                    'grove-nav-btn group flex h-7 items-center justify-between rounded-[7px] px-2 text-[12px] cursor-pointer',
+                    'grove-nav-btn group flex h-7 items-center justify-between gap-1.5 rounded-[7px] px-2 text-[12px] cursor-pointer',
                     isActive
                       ? 'text-foreground font-medium'
                       : 'text-foreground/70 hover:text-foreground'
                   )}
                 >
-                  <span className="flex min-w-0 items-center gap-2">
+                  <span className="flex min-w-0 flex-1 items-center gap-2">
                     <SlidersHorizontal className="h-3 w-3 flex-shrink-0 opacity-70" />
                     <span className="truncate">{sf.name}</span>
                   </span>
-                  <div className="flex items-center gap-1">
+                  <div className="flex flex-shrink-0 items-center gap-1">
                     <button
                       type="button"
                       title="Delete smart folder"
@@ -560,23 +458,27 @@ export function CanvaSidebar({
       </div>
 
       {/* Bottom AI Analysis status widget (mirrors Reflo's bottom-left widget) */}
-      <div className="flex-shrink-0 px-2.5 pb-2.5 pt-1">
-        <div className="grove-glass-pill rounded-[10px] px-2.5 py-2">
-          <div className="flex items-center justify-between">
+      <div className="w-full min-w-0 flex-shrink-0 px-2.5 pb-2.5 pt-1">
+        <div className="grove-glass-pill w-full min-w-0 overflow-hidden rounded-[10px] px-2.5 py-2">
+          <div className="flex h-5 min-w-0 items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => onNavigate({ type: 'section', section: 'ai-pending' })}
-              className="flex items-center gap-1.5 text-[11px] font-medium text-foreground hover:opacity-80 cursor-pointer"
+              className="flex min-w-0 flex-1 items-center gap-1.5 text-[11px] font-medium text-foreground hover:opacity-80 cursor-pointer"
             >
-              {aiStatus.currentItemTitle ? (
-                <Loader2 className="h-3 w-3 animate-spin opacity-80" />
+              {aiStatus.isRunning ? (
+                <Loader2 className="h-3 w-3 flex-shrink-0 animate-spin opacity-80" />
               ) : (
-                <Sparkles className="h-3 w-3 opacity-75" />
+                <Sparkles className="h-3 w-3 flex-shrink-0 opacity-75" />
               )}
-              <span>{aiStatus.agentName} · AI</span>
+              <span className="truncate whitespace-nowrap">
+                {aiStatus.scanScope.kind === 'all'
+                  ? `${aiStatus.agentName} · AI`
+                  : `${aiStatus.agentName} · ${aiStatus.scanLabel}`}
+              </span>
             </button>
-            <div className="flex items-center gap-0.5">
-              {aiStatus.mamboCount < aiStatus.totalCount ? (
+            <div className="flex flex-shrink-0 items-center gap-0.5">
+              {aiStatus.analyzedCount < aiStatus.totalCount || aiStatus.scanScope.kind !== 'all' ? (
                 <button
                   type="button"
                   onClick={aiStatus.reanalyzeAllWithMambo}
@@ -602,20 +504,27 @@ export function CanvaSidebar({
               style={{ width: `${progressPct}%` }}
             />
           </div>
-          <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
-            <span className="flex-shrink-0 tabular-nums">
-              {aiStatus.mamboCount} / {aiStatus.totalCount}
+          <div className="mt-1 flex h-4 w-full min-w-0 items-center justify-between gap-2 text-[10px] text-muted-foreground">
+            <span className="flex-shrink-0 tabular-nums whitespace-nowrap">
+              {aiStatus.analyzedCount} / {aiStatus.totalCount}
             </span>
-            <span className="truncate" title={aiStatus.lastError ?? aiStatus.currentItemTitle ?? undefined}>
+            <span
+              className="min-w-0 flex-1 truncate text-right whitespace-nowrap"
+              title={aiStatus.lastError ?? aiStatus.currentItemTitle ?? undefined}
+            >
               {aiStatus.currentItemTitle
                 ? `Analyzing ${aiStatus.currentItemTitle}`
-                : aiStatus.lastError
-                  ? aiStatus.lastError
-                  : aiPaused
-                    ? 'Paused'
-                    : aiStatus.pendingCount > 0
-                      ? `${aiStatus.pendingCount} pending`
-                      : 'Up to date'}
+                : aiStatus.isRunning
+                  ? `${aiStatus.remainingCount} left…`
+                  : aiStatus.lastError
+                    ? aiStatus.lastError
+                    : aiPaused
+                      ? aiStatus.remainingCount > 0
+                        ? `Paused (${aiStatus.remainingCount})`
+                        : 'Paused'
+                      : aiStatus.remainingCount > 0
+                        ? `${aiStatus.remainingCount} left`
+                        : 'Up to date'}
             </span>
           </div>
         </div>

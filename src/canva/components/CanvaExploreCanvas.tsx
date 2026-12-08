@@ -11,6 +11,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, Minus, Plus } from 'lucide-react';
+import { computeMediaLod } from '../model/adaptiveMedia';
 import {
   computeExploreField,
   cullExploreCards,
@@ -24,11 +25,16 @@ interface CanvaExploreCanvasProps {
   items: CanvaItem[];
   density: number;
   onDensitySync: (density: number) => void;
-  selectedItemId: string | null;
+  selectedItemId?: string | null;
+  selectedItemIds?: Set<string>;
+  draggingItemId?: string | null;
+  dropTargetItemId?: string | null;
   onSelect: (id: string, e: React.MouseEvent) => void;
   onClearSelection: () => void;
   onOpenLightbox: (id: string) => void;
   onToggleFavorite: (id: string) => void;
+  onContextMenuItem?: (item: CanvaItem, e: React.MouseEvent) => void;
+  onStartDrag?: (item: CanvaItem, x: number, y: number) => void;
 }
 
 const MIN_ZOOM = 0.22;
@@ -39,10 +45,15 @@ export function CanvaExploreCanvas({
   density,
   onDensitySync,
   selectedItemId,
+  selectedItemIds,
+  draggingItemId = null,
+  dropTargetItemId = null,
   onSelect,
   onClearSelection,
   onOpenLightbox,
   onToggleFavorite,
+  onContextMenuItem,
+  onStartDrag,
 }: CanvaExploreCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 1000, height: 700 });
@@ -166,6 +177,13 @@ export function CanvaExploreCanvas({
 
   const handlePointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0 && e.button !== 1) return;
+    if (
+      e.button === 0 &&
+      !e.altKey &&
+      (e.target as HTMLElement | null)?.closest('[data-canva-card="true"]')
+    ) {
+      return;
+    }
     dragState.current = {
       active: true,
       moved: false,
@@ -221,24 +239,40 @@ export function CanvaExploreCanvas({
     });
   };
 
-  const visibleCards = useMemo(
-    () =>
-      cullExploreCards(field.cards, {
-        panX: cam.panX,
-        panY: cam.panY,
-        zoom: cam.zoom,
-        viewWidth: size.width,
-        viewHeight: size.height,
-      }),
-    [cam.panX, cam.panY, cam.zoom, field.cards, size.height, size.width]
-  );
+  const visibleCards = useMemo(() => {
+    const culled = cullExploreCards(field.cards, {
+      panX: cam.panX,
+      panY: cam.panY,
+      zoom: cam.zoom,
+      viewWidth: size.width,
+      viewHeight: size.height,
+    });
+    if (culled.length <= 360) return culled;
+    const centerWorldX = (size.width / 2 - cam.panX) / Math.max(0.01, cam.zoom);
+    const centerWorldY = (size.height / 2 - cam.panY) / Math.max(0.01, cam.zoom);
+    return [...culled]
+      .sort((a, b) => {
+        const da =
+          (a.x + a.width / 2 - centerWorldX) ** 2 +
+          (a.y + a.height / 2 - centerWorldY) ** 2;
+        const db =
+          (b.x + b.width / 2 - centerWorldX) ** 2 +
+          (b.y + b.height / 2 - centerWorldY) ** 2;
+        return da - db;
+      })
+      .slice(0, 360);
+  }, [cam.panX, cam.panY, cam.zoom, field.cards, size.height, size.width]);
 
-  // Switch to lightweight dominant-color LOD blocks when zoomed far out (Reflo 15s-16s)
-  const lowDetail = cam.zoom < 0.34;
+  const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
 
   return (
     <div
       ref={containerRef}
+      onDragStartCapture={() => {
+        dragState.current.active = false;
+        dragState.current.moved = false;
+        setIsPanning(false);
+      }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -258,31 +292,49 @@ export function CanvaExploreCanvas({
         }}
         className="pointer-events-none absolute top-0 left-0 will-change-transform"
       >
-        {visibleCards.map((card) => (
-          <div
-            key={card.item.id}
-            style={{
-              position: 'absolute',
-              left: `${card.x}px`,
-              top: `${card.y}px`,
-              width: `${card.width}px`,
-              height: `${card.height}px`,
-            }}
-            className="pointer-events-auto"
-          >
-            <CanvaCard
-              item={card.item}
-              selected={selectedItemId === card.item.id}
-              lowDetail={lowDetail}
-              onSelect={(id, e) => {
-                if (dragState.current.moved) return;
-                onSelect(id, e);
+        {visibleCards.map((card) => {
+          const lodTier = computeMediaLod({
+            cardWidth: card.width,
+            cardHeight: card.height,
+            zoom: cam.zoom,
+            dpr,
+            visibleCount: visibleCards.length,
+          });
+          return (
+            <div
+              key={card.item.id}
+              style={{
+                position: 'absolute',
+                left: `${card.x}px`,
+                top: `${card.y}px`,
+                width: `${card.width}px`,
+                height: `${card.height}px`,
               }}
-              onOpenLightbox={onOpenLightbox}
-              onToggleFavorite={onToggleFavorite}
-            />
-          </div>
-        ))}
+              className="pointer-events-auto"
+            >
+              <CanvaCard
+                item={card.item}
+                selected={
+                  selectedItemIds
+                    ? selectedItemIds.has(card.item.id)
+                    : selectedItemId === card.item.id
+                }
+                isDragging={draggingItemId === card.item.id}
+                isDropTarget={dropTargetItemId === card.item.id}
+                lowDetail={lodTier === 'color'}
+                lodTier={lodTier}
+                onSelect={(id, e) => {
+                  if (dragState.current.moved) return;
+                  onSelect(id, e);
+                }}
+                onOpenLightbox={onOpenLightbox}
+                onToggleFavorite={onToggleFavorite}
+                onContextMenuItem={onContextMenuItem}
+                onStartDrag={onStartDrag}
+              />
+            </div>
+          );
+        })}
       </div>
 
       {/* Minimal floating HUD bottom-right */}

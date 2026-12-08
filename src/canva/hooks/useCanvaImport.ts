@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { getActiveDraggedItemId } from '../model/dragState';
 import type { CanvaImportedAssetPayload, CanvaItem, CanvaNavTarget } from '../model/types';
 
 function makeItemId(): string {
@@ -315,13 +316,23 @@ export function useCanvaImport(params: {
     try {
       getCurrentWebview()
         .onDragDropEvent((event) => {
-          if (event.payload.type === 'enter' || event.payload.type === 'over') {
+          if (getActiveDraggedItemId()) {
+            setDraggingOver(false);
+            return;
+          }
+          if (event.payload.type === 'enter') {
+            const paths = (event.payload as { paths?: string[] }).paths;
+            if (Array.isArray(paths) && paths.length === 0) return;
             setDraggingOver(true);
+          } else if (event.payload.type === 'over') {
+            setDraggingOver((prev) => prev);
           } else if (event.payload.type === 'leave') {
             setDraggingOver(false);
           } else if (event.payload.type === 'drop') {
             setDraggingOver(false);
-            void importLocalPaths(event.payload.paths);
+            if (event.payload.paths.length > 0) {
+              void importLocalPaths(event.payload.paths);
+            }
           }
         })
         .then((fn) => {

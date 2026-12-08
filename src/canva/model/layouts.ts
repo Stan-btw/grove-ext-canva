@@ -15,6 +15,8 @@ export interface PlacedCard {
   y: number;
   width: number;
   height: number;
+  rotate?: number;
+  zIndex?: number;
 }
 
 export interface JustifiedRow {
@@ -272,4 +274,54 @@ export function cullExploreCards(
   return cards.filter(
     (c) => c.x + c.width >= minX && c.x <= maxX && c.y + c.height >= minY && c.y <= maxY
   );
+}
+
+/**
+ * 5. Scatter / Spatial Pile Preview (Sooty-style organic cluster).
+ * Deterministic phyllotaxis spiral centered in the viewport so cards fly out
+ * from Masonry/Justified/Grid into a playful overlapping pile and morph back cleanly.
+ */
+export function computeScatterLayout(
+  items: CanvaItem[],
+  containerWidth: number,
+  targetSize: number,
+  seed = 1
+): LayoutResult {
+  const usableWidth = Math.max(320, containerWidth);
+  const cx = usableWidth / 2;
+  const baseCardW = Math.max(120, Math.min(240, targetSize * 0.92));
+  const goldenAngle = 2.399963229728653;
+  const spread = Math.max(34, Math.min(68, usableWidth / Math.max(6, Math.sqrt(items.length) * 2.1)));
+
+  const raw: PlacedCard[] = items.map((item, i) => {
+    const aspect = getItemAspect(item);
+    const w = Math.round(baseCardW * (aspect > 1.2 ? 1.08 : 0.94));
+    const h = Math.round(w / aspect);
+    const radius = spread * Math.sqrt(i + 0.5);
+    const angle = i * goldenAngle + seed * 0.7;
+    const x = cx + Math.cos(angle) * radius * 1.25 - w / 2;
+    const y = Math.sin(angle) * radius * 0.88 - h / 2;
+    const hash = ((i * 2654435761) ^ (seed * 31)) >>> 0;
+    const rotate = ((hash % 11) - 5) * 0.7;
+    return { item, x, y, width: w, height: h, rotate, zIndex: i + 1 };
+  });
+
+  let minY = 0;
+  let maxY = 400;
+  for (const c of raw) {
+    if (c.y < minY) minY = c.y;
+    if (c.y + c.height > maxY) maxY = c.y + c.height;
+  }
+  const shiftY = -minY + 32;
+  const cards = raw.map((c) => ({
+    ...c,
+    x: Math.max(12, Math.min(usableWidth - c.width - 12, c.x)),
+    y: c.y + shiftY,
+  }));
+
+  return {
+    cards,
+    width: usableWidth,
+    height: Math.max(440, maxY + shiftY + 48),
+  };
 }

@@ -6,40 +6,87 @@
  * low-detail LOD mode when zoomed far out on the Infinite Explore canvas.
  */
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Globe, Sparkles, Star } from 'lucide-react';
 import { cn } from '@grove/ui';
+import { useAdaptiveMediaSrc, type MediaLodTier } from '../model/adaptiveMedia';
 import { isDarkColor } from '../model/colorUtils';
-import { getItemMediaSrc } from '../model/persistence';
-import type { CanvaItem } from '../model/types';
+import { getItemFormat } from '../model/filters';
+import type { CanvaItem, CanvaItemInfoOptions } from '../model/types';
 
 interface CanvaCardProps {
   item: CanvaItem;
   selected: boolean;
+  isDragging?: boolean;
+  isDropTarget?: boolean;
   /** When zoomed way out on Explore canvas, render lightweight dominant-color LOD tile. */
   lowDetail?: boolean;
+  /** Zoom & viewport-scope adaptive resolution tier. */
+  lodTier?: MediaLodTier;
   showCaption?: boolean;
+  itemInfo?: CanvaItemInfoOptions;
   onSelect: (id: string, e: React.MouseEvent) => void;
   onOpenLightbox: (id: string) => void;
   onToggleFavorite: (id: string) => void;
+  onContextMenuItem?: (item: CanvaItem, e: React.MouseEvent) => void;
+  onStartDrag?: (item: CanvaItem, x: number, y: number) => void;
 }
 
 export const CanvaCard = React.memo(function CanvaCard({
   item,
   selected,
+  isDragging = false,
+  isDropTarget = false,
   lowDetail = false,
+  lodTier = 'thumb',
   showCaption = false,
+  itemInfo,
   onSelect,
   onOpenLightbox,
   onToggleFavorite,
+  onContextMenuItem,
+  onStartDrag,
 }: CanvaCardProps) {
   const [loaded, setLoaded] = useState(false);
-  const mediaSrc = getItemMediaSrc(item, false);
+  const pointerOrigin = useRef<{ x: number; y: number } | null>(null);
+  const didDrag = useRef(false);
+  const mediaSrc = useAdaptiveMediaSrc(item, lowDetail ? 'color' : lodTier);
   const darkSurface = isDarkColor(item.dominantColor);
+  const formatLabel = getItemFormat(item);
+  const showTitle = itemInfo ? itemInfo.showTitle || showCaption : showCaption;
+  const showSubtitle = Boolean(itemInfo?.showSubtitle);
+  const showRating = Boolean(itemInfo?.showRating && (item.rating ?? 0) > 0);
+  const showTags = Boolean(itemInfo?.showTags && item.tags.length > 0);
+  const showColors = Boolean(itemInfo?.showColors && item.palette.length > 0);
+  const showBadges = itemInfo ? itemInfo.showBadges : true;
+  const hasPersistentFooter = showTitle || showSubtitle || showRating || showTags || showColors;
 
-  const handleDragStart = (e: React.DragEvent) => {
-    e.dataTransfer.setData('application/x-canva-item-id', item.id);
-    e.dataTransfer.effectAllowed = 'copyMove';
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!onStartDrag || e.button !== 0) return;
+    pointerOrigin.current = { x: e.clientX, y: e.clientY };
+    didDrag.current = false;
+
+    const handleMove = (ev: PointerEvent) => {
+      if (!pointerOrigin.current) return;
+      const dx = ev.clientX - pointerOrigin.current.x;
+      const dy = ev.clientY - pointerOrigin.current.y;
+      if (Math.hypot(dx, dy) > 6) {
+        didDrag.current = true;
+        pointerOrigin.current = null;
+        window.removeEventListener('pointermove', handleMove);
+        window.removeEventListener('pointerup', handleUp);
+        onStartDrag(item, ev.clientX, ev.clientY);
+      }
+    };
+
+    const handleUp = () => {
+      pointerOrigin.current = null;
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
   };
 
   if (lowDetail) {
@@ -47,6 +94,12 @@ export const CanvaCard = React.memo(function CanvaCard({
       <div
         onClick={(e) => onSelect(item.id, e)}
         onDoubleClick={() => onOpenLightbox(item.id)}
+        onContextMenu={(e) => {
+          if (!onContextMenuItem) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onContextMenuItem(item, e);
+        }}
         className={cn(
           'relative h-full w-full overflow-hidden rounded-[6px] transition-shadow',
           selected && 'ring-2 ring-foreground'
@@ -59,16 +112,32 @@ export const CanvaCard = React.memo(function CanvaCard({
 
   return (
     <div
-      draggable
-      onDragStart={handleDragStart}
-      onClick={(e) => onSelect(item.id, e)}
+      data-canva-card="true"
+      data-canva-card-id={item.id}
+      onPointerDown={handlePointerDown}
+      onClick={(e) => {
+        if (didDrag.current) {
+          didDrag.current = false;
+          return;
+        }
+        onSelect(item.id, e);
+      }}
       onDoubleClick={() => onOpenLightbox(item.id)}
+      onContextMenu={(e) => {
+        if (!onContextMenuItem) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onContextMenuItem(item, e);
+      }}
       title={item.title}
       className={cn(
         'group relative h-full w-full overflow-hidden rounded-[8px] select-none cursor-pointer transition-transform duration-150',
-        selected
-          ? 'ring-2 ring-foreground ring-offset-1 ring-offset-background'
-          : 'hover:ring-1 hover:ring-foreground/25'
+        isDragging && 'opacity-45 scale-[0.97]',
+        isDropTarget
+          ? 'ring-2 ring-foreground/80 scale-[0.97]'
+          : selected
+            ? 'ring-2 ring-foreground ring-offset-1 ring-offset-background'
+            : 'hover:ring-1 hover:ring-foreground/25'
       )}
       style={{ backgroundColor: item.dominantColor }}
     >
@@ -180,24 +249,78 @@ export const CanvaCard = React.memo(function CanvaCard({
         />
       </button>
 
-      {/* Top-right AI pending subtle badge */}
-      {item.ai?.status === 'pending' ? (
-        <div
-          title="AI suggestions pending review"
-          className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-md bg-zinc-950/65 text-zinc-200 backdrop-blur-xs"
-        >
-          <Sparkles className="h-2.5 w-2.5" />
+      {/* Top-right badges (AI pending / Format badge) */}
+      {showBadges ? (
+        <div className="pointer-events-none absolute top-1.5 right-1.5 flex items-center gap-1">
+          {item.ai?.status === 'pending' ? (
+            <div
+              title="AI suggestions pending review"
+              className="flex h-5 w-5 items-center justify-center rounded-md bg-zinc-950/65 text-zinc-200 backdrop-blur-xs"
+            >
+              <Sparkles className="h-2.5 w-2.5" />
+            </div>
+          ) : null}
+          {formatLabel ? (
+            <span className="rounded bg-zinc-950/65 px-1.5 py-0.5 font-mono text-[9px] font-medium tracking-wide text-zinc-200 opacity-0 backdrop-blur-xs transition-opacity duration-150 group-hover:opacity-100">
+              {formatLabel}
+            </span>
+          ) : null}
         </div>
       ) : null}
 
-      {/* Hover caption overlay */}
+      {/* Caption & Item Info overlay */}
       <div
         className={cn(
-          'pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-zinc-950/80 via-zinc-950/35 to-transparent px-2.5 pt-5 pb-2 text-[11px] text-zinc-100 transition-opacity duration-150',
-          showCaption ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+          'pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-zinc-950/88 via-zinc-950/45 to-transparent px-2.5 pt-6 pb-2 text-[11px] text-zinc-100 transition-opacity duration-150',
+          hasPersistentFooter ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
         )}
       >
-        <div className="truncate font-medium leading-tight">{item.title}</div>
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="min-w-0 truncate font-medium leading-tight">{item.title}</div>
+          {showRating ? (
+            <span className="flex flex-shrink-0 items-center gap-0.5 text-[9px] text-zinc-200">
+              {Array.from({ length: item.rating ?? 0 }).map((_, idx) => (
+                <Star key={idx} className="h-2.5 w-2.5 fill-zinc-100 text-zinc-100" />
+              ))}
+            </span>
+          ) : null}
+        </div>
+        {showSubtitle ? (
+          <div className="mt-0.5 truncate font-mono text-[9px] text-zinc-300/80">
+            {itemInfo?.subtitleMode === 'size'
+              ? item.fileSize
+                ? `${(item.fileSize / 1024).toFixed(0)} KB`
+                : `${item.width}×${item.height}`
+              : itemInfo?.subtitleMode === 'format'
+                ? formatLabel
+                : itemInfo?.subtitleMode === 'date'
+                  ? new Date(item.createdAt).toLocaleDateString()
+                  : `${item.width}×${item.height} · ${formatLabel}`}
+          </div>
+        ) : null}
+        {showTags ? (
+          <div className="mt-1 flex flex-wrap gap-1">
+            {item.tags.slice(0, 3).map((tag) => (
+              <span
+                key={tag}
+                className="rounded-full bg-zinc-100/15 px-1.5 py-0.5 text-[9px] leading-none text-zinc-100 backdrop-blur-xs"
+              >
+                #{tag}
+              </span>
+            ))}
+          </div>
+        ) : null}
+        {showColors ? (
+          <div className="mt-1.5 flex items-center gap-1">
+            {item.palette.slice(0, 5).map((hex, idx) => (
+              <span
+                key={`${hex}-${idx}`}
+                className="h-2.5 w-2.5 rounded-full border border-white/25"
+                style={{ backgroundColor: hex }}
+              />
+            ))}
+          </div>
+        ) : null}
       </div>
     </div>
   );

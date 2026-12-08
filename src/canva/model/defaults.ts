@@ -79,6 +79,16 @@ export function createStarterLibrary(now = Date.now()): CanvaLibraryState {
 
   const smartFolders: CanvaSmartFolder[] = [
     {
+      id: 'sf_screenshots',
+      name: 'Screenshots',
+      rules: {
+        matchMode: 'any',
+        filenamePattern: 'Screenshot*, Screen Shot*, Capture d’écran*, Capture d\'écran*, CleanShot*',
+        tagsAny: ['screenshot'],
+      },
+      createdAt: now - 86_400_000 * 5,
+    },
+    {
       id: 'sf_dark',
       name: 'Dark Interfaces',
       rules: { darkOnly: true },
@@ -362,7 +372,18 @@ export function createStarterLibrary(now = Date.now()): CanvaLibraryState {
     boards,
     viewMode: 'justified',
     sortBy: 'newest',
+    sortDir: 'desc',
     density: 46,
+    gap: 10,
+    itemInfo: {
+      showTitle: false,
+      showSubtitle: false,
+      showRating: false,
+      showTags: false,
+      showColors: false,
+      showBadges: true,
+    },
+    includeSubfolders: true,
     aiPaused: true,
   };
 }

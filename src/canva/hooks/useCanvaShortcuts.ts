@@ -22,12 +22,15 @@ function isTypingTarget(target: EventTarget | null): boolean {
 export function useCanvaShortcuts(params: {
   visibleItems: CanvaItem[];
   selectedItemId: string | null;
+  hasSelection?: boolean;
   setSelectedItemId: (id: string | null) => void;
   lightboxItemId: string | null;
   setLightboxItemId: (id: string | null) => void;
   onFocusSearch: () => void;
   onSetViewMode: (mode: CanvaViewMode) => void;
   onDeleteItem: (id: string) => void;
+  onDeleteSelected?: () => void;
+  onSelectAll?: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onCloseModals: () => void;
@@ -35,12 +38,15 @@ export function useCanvaShortcuts(params: {
   const {
     visibleItems,
     selectedItemId,
+    hasSelection = Boolean(selectedItemId),
     setSelectedItemId,
     lightboxItemId,
     setLightboxItemId,
     onFocusSearch,
     onSetViewMode,
     onDeleteItem,
+    onDeleteSelected,
+    onSelectAll,
     onUndo,
     onRedo,
     onCloseModals,
@@ -50,6 +56,14 @@ export function useCanvaShortcuts(params: {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
 
+      if (mod && e.key.toLowerCase() === 'a') {
+        if (isTypingTarget(e.target) || lightboxItemId) return;
+        if (onSelectAll) {
+          e.preventDefault();
+          onSelectAll();
+        }
+        return;
+      }
       if (mod && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         onFocusSearch();
@@ -104,10 +118,15 @@ export function useCanvaShortcuts(params: {
         if (e.key === '1') onSetViewMode('justified');
         else if (e.key === '2') onSetViewMode('masonry');
         else if (e.key === '3') onSetViewMode('grid');
-        else if (e.key === '4') onSetViewMode('explore');
-        else if ((e.key === 'Backspace' || e.key === 'Delete') && selectedItemId) {
+        else if (e.key === '4') onSetViewMode('list');
+        else if (e.key === '5') onSetViewMode('explore');
+        else if ((e.key === 'Backspace' || e.key === 'Delete') && hasSelection) {
           e.preventDefault();
-          onDeleteItem(selectedItemId);
+          if (onDeleteSelected) {
+            onDeleteSelected();
+          } else if (selectedItemId) {
+            onDeleteItem(selectedItemId);
+          }
           setSelectedItemId(null);
         }
       }
@@ -118,12 +137,15 @@ export function useCanvaShortcuts(params: {
   }, [
     visibleItems,
     selectedItemId,
+    hasSelection,
     setSelectedItemId,
     lightboxItemId,
     setLightboxItemId,
     onFocusSearch,
     onSetViewMode,
     onDeleteItem,
+    onDeleteSelected,
+    onSelectAll,
     onUndo,
     onRedo,
     onCloseModals,
