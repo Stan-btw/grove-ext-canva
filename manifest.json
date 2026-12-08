@@ -71,6 +71,7 @@
       "label": "Canva",
       "width": 1240,
       "height": 820,
+      "frameless": true,
       "singleInstance": true
     }
   ],
